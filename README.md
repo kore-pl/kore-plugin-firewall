@@ -86,9 +86,10 @@ kore 的防火墙/端口管理插件：**真实探测后端、读取规则、管
 
 ### `firewall.ipList / ipAllow / ipDeny / ipRemove`（IP 白/黑名单）
 
-- 白名单（allow）优先放行、黑名单（deny）丢弃：数据面为 kore 自有 nft 表 `kore_fw`，集合 `allow4` / `deny4`，base chain `input` 的链规则为「白名单 accept → 黑名单/封禁 drop」（chain `policy accept`，只丢命中规则的包）。
-- `ip` 只接受 IPv4 地址或 CIDR（`net.ParseIP/ParseCIDR` 校验，拒绝主机名与注入字符）；CIDR 会归一化成网络地址（`10.1.2.3/8` → `10.0.0.0/8`）后再落库与下发。`comment` ≤64 字符，与端口规则同一白名单。
-- 写操作走 ADR-0018 内核 root-action 通道（6 条 nft 动作，`root_actions` 共 13 条，未超内核协议上限 16 条）：建表 + 建两个集合 + base chain + 两条链规则压进单个 `nft-init`（6 条语句，nft argv 用空格拼行 + 独立 `;` 分句，内核按语句级形状表逐句校验）。插件自身不提权、不直接改宿主防火墙。
+- 白名单（allow）优先放行、黑名单（deny）丢弃：数据面为 kore 自有 nft 表 `kore_fw`，按地址族各两个集合（IPv4 `allow4`/`deny4`、IPv6 `allow6`/`deny6`），base chain `input` 的链规则为「白名单 accept → 黑名单/封禁 drop」四条（v4 用 `ip saddr`、v6 用 `ip6 saddr`，两族互不误伤；chain `policy accept`，只丢命中规则的包）。
+- `ip` 接受 IPv4/IPv6 地址或 CIDR（`net.ParseIP/ParseCIDR` 校验，拒绝主机名、zone id 与注入字符）；CIDR 会归一化成网络地址（`10.1.2.3/8` → `10.0.0.0/8`、`2001:DB8:0:0::1` → `2001:db8::1`）后再落库与下发。`comment` ≤64 字符，与端口规则同一白名单。
+- 写操作走 ADR-0018 内核 root-action 通道（12 条 nft 动作，`root_actions` 共 19 条，未超内核协议上限 20 条）：建表 + 两个 IPv4 集合 + base chain + 两条 v4 链规则压进单个 `nft-init`（6 条语句，nft argv 用空格拼行 + 独立 `;` 分句，内核按语句级形状表逐句校验）；IPv6 的集合与规则各一个动作（`nft-init6` / `nft-init6-rules`，各 2 句），元素增删按地址族分 8 条动作（`nft-add|del-allow4|deny4|allow6|deny6`）。插件自身不提权、不直接改宿主防火墙。
+- **IPv6 升级路径**：探活（`nft-list`）的输出同时判定 v4 表与 v6 集合/规则是否齐全；0.3.x 建出的「只有 v4」旧表会在首次写操作时自动补 `allow6`/`deny6` 与 `ip6 saddr` 两条规则，不重建已有 v4 规则。
 - 非 root 且内核 root-action 通道不可用时 `E_NEED_ROOT`（HTTP 403）+ `hint`（fail-closed，绝不静默成功）；`dry_run=true` 只返回命令、不下发。
 - 规则落 `<KORE_STATE_DIR>/iplist.json`（0600 原子写），`ipList` 回读含规则、防爆破配置与后端探测结果。
 - **表是运行态**：nft 表不跨宿主重启持久化。插件进程内首次写操作会先探活（`nft-list`），表缺失则重建并把 `iplist.json` 里的规则回灌（过期封禁跳过），避免「界面有、宿主没有」。
@@ -96,12 +97,12 @@ kore 的防火墙/端口管理插件：**真实探测后端、读取规则、管
 ### `firewall.bruteSet / recordFail`（防爆破）
 
 - `bruteSet` 配置 `enabled` / `threshold`（1–1000，默认 5）/ `ban_min`（1–1440 分钟，默认 10），落盘并热生效，无 ticker。
-- `recordFail{ip}` 记一次登录失败（10 分钟滑动窗口）；达到阈值时自动下发一条带 `timeout` 的元素到 nft 集合 `deny4`（黑名单与临时封禁共用同一集合），到期由内核超时自动移除、插件零 ticker；已封禁 IP 重复调用不重复封禁，封禁后失败计数清零。
+- `recordFail{ip}` 记一次登录失败（10 分钟滑动窗口）；达到阈值时自动下发一条带 `timeout` 的元素到本族 deny 集合（IPv4 → `deny4`，IPv6 → `deny6`；黑名单与临时封禁共用同一集合），到期由内核超时自动移除、插件零 ticker；已封禁 IP 重复调用不重复封禁，封禁后失败计数清零。
 - 审计接口的 `Detail.ip` 已脱敏，**不能**当封禁数据源；调用方需传精确来源 IP。当前闭环为「管理员录入 + UI 配置」，未来内核登录失败 hook 可在不插件侧改接口的前提下接入。
 
-### 已知边界（0.3.0）
+### 已知边界（0.4.0 方向）
 
-- **只支持 IPv4**（地址与 CIDR）：内核协议的 `root_actions` 上限是 16 条，ufw/iptables 已占 7 条，再为 allow6/deny6 各立「建集合 + 增 + 删」动作会超限。IPv6 地址/网段传入时返回 `E_UNSUPPORTED` 并提示改用 ufw 规则（`ufw allow from 2001:db8::1`），不会静默塞进 IPv4 集合。
+- **IPv6 与 IPv4 同权**（地址与 CIDR）：`allow6`/`deny6` 集合 + `ip6 saddr` 规则与 v4 共用同一套白名单优先、幂等、防爆破与审计语义。IPv6 只支持全局/链路本地单播地址与网段，zone id（`fe80::1%eth0`）与 IPv4-mapped 网段（`::ffff:10.0.0.0/104`）显式拒绝，不会把不一致的形式塞进集合。
 - **真实下发需要 root**：非 root 的 kored 只能 dry-run + `E_NEED_ROOT`；本仓 CI/开发机（非 root）不验证真实 nft 写入，证据边界见下文。
 
 ## 安全护栏

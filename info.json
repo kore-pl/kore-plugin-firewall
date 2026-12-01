@@ -180,6 +180,70 @@
       "timeout_s": 15,
       "irreversible": false,
       "description": "删 IPv4 黑名单/临时封禁元素（追加参数：{、地址/CIDR、}）"
+    },
+    {
+      "id": "nft-init6",
+      "argv": [
+        "nft",
+        "add set inet kore_fw allow6 { type ipv6_addr ; flags interval ; }",
+        ";",
+        "add set inet kore_fw deny6 { type ipv6_addr ; flags interval,timeout ; }"
+      ],
+      "timeout_s": 30,
+      "irreversible": false,
+      "description": "建 IPv6 白名单集合 allow6 与黑名单集合 deny6（deny6 带 timeout，临时封禁共用）；老版本只有 v4 集合时由本动作补位"
+    },
+    {
+      "id": "nft-init6-rules",
+      "argv": [
+        "nft",
+        "add rule inet kore_fw input ip6 saddr @allow6 counter accept",
+        ";",
+        "add rule inet kore_fw input ip6 saddr @deny6 counter drop"
+      ],
+      "timeout_s": 30,
+      "irreversible": false,
+      "description": "装 IPv6 两条链规则「白名单 accept → 黑名单/封禁 drop」（ip6 saddr，只命中 IPv6 流量）"
+    },
+    {
+      "id": "nft-add-allow6",
+      "argv": [
+        "nft",
+        "add element inet kore_fw allow6"
+      ],
+      "timeout_s": 15,
+      "irreversible": false,
+      "description": "加 IPv6 白名单元素（追加参数：{、地址/CIDR、}），命中后放行"
+    },
+    {
+      "id": "nft-del-allow6",
+      "argv": [
+        "nft",
+        "delete element inet kore_fw allow6"
+      ],
+      "timeout_s": 15,
+      "irreversible": false,
+      "description": "删 IPv6 白名单元素（追加参数：{、地址/CIDR、}）"
+    },
+    {
+      "id": "nft-add-deny6",
+      "argv": [
+        "nft",
+        "add element inet kore_fw deny6"
+      ],
+      "timeout_s": 15,
+      "irreversible": false,
+      "description": "加 IPv6 黑名单/临时封禁元素（追加参数：{、地址/CIDR、可选 timeout 与时长、}），命中后丢弃"
+    },
+    {
+      "id": "nft-del-deny6",
+      "argv": [
+        "nft",
+        "delete element inet kore_fw deny6"
+      ],
+      "timeout_s": 15,
+      "irreversible": false,
+      "description": "删 IPv6 黑名单/临时封禁元素（追加参数：{、地址/CIDR、}）"
     }
   ]
 }

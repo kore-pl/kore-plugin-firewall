@@ -132,23 +132,32 @@ func TestIPListValidationAndDryRun(t *testing.T) {
 	}
 }
 
-// TestIPListRejectsIPv6 IPv6 名单不在本期范围（root_actions 上限 16 条）：
-// 必须给 E_UNSUPPORTED + 可操作提示，绝不能静默当成 IPv4 规则塞进 allow4。
-func TestIPListRejectsIPv6(t *testing.T) {
+// TestIPListRejectsInvalidIP 非法地址必须 E_INVALID 且不下发通道：
+// 不允许把畸形值（含 IPv6 越界前缀 / zone id / 注入字符）当成规则塞进集合。
+func TestIPListRejectsInvalidIP(t *testing.T) {
 	var actions []string
 	rt := iplistTestRuntime(t, &actions)
-	for _, ip := range []string{"2001:db8::1", "2001:db8::/32"} {
+	for _, ip := range []string{
+		"example.com",
+		"1.2.3.4;rm",
+		"0.0.0.0/33",
+		"2001:db8::/129",
+		"2001:db8::zz",
+		"fe80::1%eth0",
+		"::ffff:10.0.0.0/104",
+		"",
+	} {
 		params := "{\"ip\":\"" + ip + "\"}"
 		_, perr := rt.Call("firewall.ipAllow", json.RawMessage(params))
-		if perr == nil || perr.Code != pluginapi.E_UNSUPPORTED {
-			t.Fatalf("%s 应 E_UNSUPPORTED，实际 %+v", ip, perr)
+		if perr == nil || perr.Code != pluginapi.E_INVALID {
+			t.Fatalf("%q 应 E_INVALID，实际 %+v", ip, perr)
 		}
 		if len(perr.Message) < 8 {
-			t.Fatalf("%s 的 E_UNSUPPORTED 必须带可操作说明: %+v", ip, perr)
+			t.Fatalf("%q 的 E_INVALID 必须带可操作说明: %+v", ip, perr)
 		}
 	}
 	if len(actions) != 0 {
-		t.Fatalf("IPv6 被拒时不应下发通道: %v", actions)
+		t.Fatalf("非法地址被拒时不应下发通道: %v", actions)
 	}
 }
 

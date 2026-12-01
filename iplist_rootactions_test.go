@@ -10,7 +10,10 @@ import (
 
 // maxRootActions 是内核协议上限（kore internal/core/registry maxRootActions）：
 // 超了包能打出来、却装不上（store/install 会在 info.json 校验阶段拒绝）。
-const maxRootActions = 16
+// 内核已在 kore@c7da730（[agent:rootcap-20]）把上限从 16 提到 20，本仓随之上调；
+// IPv6 名单的 6 条动作（nft-init6 / nft-init6-rules / nft-add|del-allow6 /
+// nft-add|del-deny6，合计 19 条）依赖这次扩容，常量和内核漂移必须在这里失败。
+const maxRootActions = 20
 
 // TestIPRootActionsSchema 复核全部 root_actions 的 schema 与受控形状。
 func TestIPRootActionsSchema(t *testing.T) {
@@ -44,7 +47,8 @@ func TestIPRootActionsSchema(t *testing.T) {
 	}
 	// IP 名单的动作必须齐（多一条就超上限，少一条功能就断）。
 	for _, id := range []string{"nft-list", "nft-init", "nft-add-allow4", "nft-del-allow4",
-		"nft-add-deny4", "nft-del-deny4"} {
+		"nft-add-deny4", "nft-del-deny4", "nft-init6", "nft-init6-rules",
+		"nft-add-allow6", "nft-del-allow6", "nft-add-deny6", "nft-del-deny6"} {
 		if _, ok := byID[id]; !ok {
 			t.Fatalf("缺少 root_action %s", id)
 		}
@@ -59,6 +63,10 @@ func TestIPRootActionsSchema(t *testing.T) {
 		{"nft-add-deny4", []string{"{", "203.0.113.7", "timeout", "600s", "}"}},
 		{"nft-del-allow4", []string{"{", "203.0.113.7", "}"}},
 		{"nft-del-deny4", []string{"{", "10.0.0.0/8", "}"}},
+		{"nft-add-allow6", []string{"{", "2001:db8::1", "}"}},
+		{"nft-add-deny6", []string{"{", "2001:db8::/32", "}"}},
+		{"nft-add-deny6", []string{"{", "2001:db8::1", "timeout", "600s", "}"}},
+		{"nft-del-allow6", []string{"{", "2001:db8::1", "}"}},
 	}
 	for _, s := range samples {
 		if err := pluginapi.ValidateRootAppendedArgv(byID[s.id].Argv, s.args); err != nil {
