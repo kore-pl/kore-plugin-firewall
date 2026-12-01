@@ -138,7 +138,7 @@ sleep 15
 // 生产 execRunner 的 argv[0]；真实工作负载在 MemoryMax=32M 的 scope 里执行。
 const realCgroupWrapperBody = `#!/bin/sh
 # nft/iptables 替身：真实工作负载由 systemd scope 承载（MemoryMax=32M，OOMPolicy=continue）。
-exec %s --user --scope --unit=%s -p MemoryMax=32M -p MemorySwapMax=0 -p OOMPolicy=continue %q
+exec %s --user --quiet --collect --scope --unit=%s -p MemoryMax=32M -p MemorySwapMax=0 -p OOMPolicy=continue %q
 `
 
 // writeRealCgroupScript 写入可执行脚本（t.TempDir 由测试框架清理，不留临时文件）。
