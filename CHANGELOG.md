@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.5.0 (2026-12-01)
+
+### 新增（产品形态补齐：端口转发 / 规则测试 / 导入导出同步）
+
+用户 2026-12-01 纠偏「功能都不全，产品形态不对」，`shape-audit-1` 对 firewall 的风险假设
+「缺端口转发、缺规则测试、缺地区规则、缺导入导出/同步」经源码复核**属实**（`F4`/`F6` 判定为「无」）。
+本次补齐 F4 与 F6 两组能力，`root_actions` 保持 19/20 不动。
+
+- **feat(forward)**：端口转发三方法 `forwardList` / `forwardAdd` / `forwardDelete`。数据面是 kore 自有
+  nft 表 `kore_fw_nat`：`prerouting`（priority dstnat）下 `dnat to`，`postrouting`（priority srcnat）下
+  按目标地址 `masquerade` 让回程可路由。**只管理 `kore:` 注释段**——每条规则带 `kore:<id>` 注释，
+  删除时按注释反查 handle 再 `delete rule … handle N`，宿主自有转发规则一律不动（不 flush、不重建）。
+- **feat(forward/loop)**：转发**环检测**。节点是「本机端口@协议」，仅当目标地址落在本机时才有边
+  （目标在别的机器上时端口号重复不构成环）。判定两类：①自环（目标本机且目标端口 == 本地端口）；
+  ②间接环（沿已有本机边 DFS，能从目标回跳到本地端口）。跨协议不误判（tcp 与 udp 端口空间独立）。
+- **feat(forward/validate)**：目标校验拒绝回环（`127.0.0.0/8`、`::1`）、未指定（`0.0.0.0`、`::`）、
+  组播、链路本地与主机名；`10.0.0.5:80` 这类「把端口写进地址」的输入给专门提示（引导改用
+  `target_port`）。本机 SSH 端口不可作为转发源端口（会把远程连接指走）。
+- **feat(forward/idempotent)**：同 `(本机端口, 协议)` 只允许一条规则——目标一致视为幂等成功
+  （`applied=false` + note），目标不同则拒绝并要求先删除，不静默覆盖。
+- **feat(ruleTest)**：规则测试 `ruleTest`——给定源 IP + 目标端口，返回命中链与最终判定，
+  **不执行任何写命令、不改真实防火墙**（结果恒带 `simulated:true`）。推演口径按真实数据面顺序：
+  kore 白/黑名单（nft 表 priority -10，先于宿主规则；白名单优先于黑名单）→ 宿主端口规则
+  **首条命中即终止** → 默认入站策略。不确定的字段按「不匹配」处理并在说明里写明，不把拿不准当放行。
+- **feat(transfer)**：导入导出与同步。`rulesExport` 导出 kore 管理段（端口规则 / IP 名单 / 端口转发）
+  为 JSON 或便于 diff 的文本，**不含宿主自有规则**；`rulesImport` 增量合并——只新增缺失项，不删除
+  不改写，冲突（非法条目、同键不同值、成环、SSH 拦截、写入失败）逐条列出；`rulesSync` 与宿主实际
+  规则比对，差异分 `missing` / `orphan` / `drift` 三类，**只报不改**。
+- **feat(security)**：写操作两级确认——`dry_run=true` 预览真实命令，执行时须带 `confirm="confirm"`，
+  缺失返回 `E_CONFIRM_REQUIRED` + 可操作 hint。**confirm 校验早于任何写入**（导入路径尤其如此）：
+  先改宿主再告诉用户"没确认"既违反语义也会在失败路径留下副作用。
+- **feat(audit)**：`<KORE_STATE_DIR>/audit.jsonl`（0600）记录写操作流水：时间、方法、目标、是否真正
+  下发、调用方能力快照；超 8 MiB 后停止追加而非删除用户数据。
+- **feat(frontend)**：`kore/web/firewall.js` 新增三个面板——端口转发（列表/新增/删除 + 目标校验即时
+  提示 + 数据面未就绪时给提权指引）、规则测试（源 IP + 端口 → 判定徽标 + 命中链表格）、导入导出/
+  差异比对（导出 JSON/文本、校验导入、确认导入、比对差异）。
+- **fix(export)**：空表必须序列化为 `[]` 而不是 `null`（`append(nil, …)` 对空切片返回 nil，
+  会让前端与导入侧遍历时崩）。
+- **test**：环检测三类（自环/间接环/多级环）+ 三类不误报、目标校验 13 类拒收、幂等与同端口冲突、
+  nft 表解析只认 `kore:` 段、ruleTest 四类判定（白名单短路/黑名单短路/首条命中/默认策略）+
+  「绝不执行写命令」断言、导出结构与空数组、导入 dry_run 不落状态 + 5 类冲突 + confirm 早于写入、
+  同步 read_only + drift 检出、审计落盘与 0600 权限、状态持久化与损坏回退、无效规则载入时剔除。
+- **边界（未验证项，不写成功）**：端口转发的**真实下发需要 root**——内核 `rootpolicy` 的 nft 语句
+  形状表把 `add chain` 的 `type` 锁成 `filter`（无 `nat`）、`policy` 锁成 `accept|drop`，**nat 链无法
+  经 root-action 通道创建**；因此本方法只在插件以 root 运行时直跑 nft，非 root 时 fail-closed 返回
+  `E_NEED_ROOT` 语义的错误并附原因（`data_plane.reason` 同步回给前端）。本仓 CI/开发机为非 root
+  （uid=1000），**真机 nat 写入待 root 环境复验**。解除该约束需内核侧扩形状表，属跨仓动作，不在本仓改。
+- 版本 bump 原因：新增功能，按 semver 升 minor `0.4.0 → 0.5.0`；`dist` 包体与 `size_bytes` 随之变化。
+
 ## 0.4.0 (2026-12-01)
 
 ### 新增（IPv6 黑白名单）

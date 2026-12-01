@@ -42,6 +42,23 @@ func (r *Runtime) Call(method string, params json.RawMessage) (json.RawMessage, 
 		return r.callRecordFail(params)
 	case "bruteSet":
 		return r.callBruteSet(params)
+	// 端口转发（F4）
+	case "forwardList":
+		return r.callForwardList(params)
+	case "forwardAdd":
+		return r.callForwardAdd(params)
+	case "forwardDelete":
+		return r.callForwardDelete(params)
+	// 规则测试（模拟判定，不碰真实防火墙）
+	case "ruleTest":
+		return r.callRuleTest(params)
+	// 导入导出与同步
+	case "rulesExport":
+		return r.callRulesExport(params)
+	case "rulesImport":
+		return r.callRulesImport(params)
+	case "rulesSync":
+		return r.callRulesSync(params)
 	}
 	return nil, errNotFound(method)
 }
@@ -51,7 +68,9 @@ func businessVerb(method string) (string, bool) {
 	verb := strings.TrimPrefix(method, "firewall.")
 	switch verb {
 	case "status", "rules", "allowPort", "denyPort", "deleteRule", "enable", "disable",
-		"ipList", "ipAllow", "ipDeny", "ipRemove", "recordFail", "bruteSet":
+		"ipList", "ipAllow", "ipDeny", "ipRemove", "recordFail", "bruteSet",
+		"forwardList", "forwardAdd", "forwardDelete",
+		"ruleTest", "rulesExport", "rulesImport", "rulesSync":
 		return verb, true
 	}
 	return "", false
@@ -198,6 +217,10 @@ func classify(err error) *pluginapi.Error {
 		case FaultCgroup:
 			return unsupported("cgroup 限额触发: " + fe.Message)
 		}
+	}
+	var ce *confirmError
+	if errors.As(err, &ce) {
+		return confirmRequired(ce.method)
 	}
 	var oe *OpError
 	if errors.As(err, &oe) {
@@ -363,6 +386,102 @@ func (r *Runtime) callBruteSet(params json.RawMessage) (json.RawMessage, *plugin
 		return nil, perr
 	}
 	result, err := r.setBrute(p)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(result)
+}
+
+// callForwardList 处理 firewall.forwardList：只读返回转发规则、数据面状态与本机地址。
+func (r *Runtime) callForwardList(params json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var p forwardListParams
+	if perr := decodeOptional(params, &p); perr != nil {
+		return nil, perr
+	}
+	return encode(r.listForwards())
+}
+
+// callForwardAdd 处理 firewall.forwardAdd：admin 校验 + 校验/环检测 + dry-run + 两级确认。
+func (r *Runtime) callForwardAdd(params json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	if perr := r.requireAdmin(); perr != nil {
+		return nil, perr
+	}
+	var p forwardAddParams
+	if perr := decodeParams(params, &p); perr != nil {
+		return nil, perr
+	}
+	result, err := r.addForward(p)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(result)
+}
+
+// callForwardDelete 处理 firewall.forwardDelete：按 id 删除，先预览后确认。
+func (r *Runtime) callForwardDelete(params json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	if perr := r.requireAdmin(); perr != nil {
+		return nil, perr
+	}
+	var p forwardDeleteParams
+	if perr := decodeParams(params, &p); perr != nil {
+		return nil, perr
+	}
+	result, err := r.deleteForward(p)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(result)
+}
+
+// callRuleTest 处理 firewall.ruleTest：只读推演，不写任何真实防火墙状态。
+func (r *Runtime) callRuleTest(params json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var p RuleTestParams
+	if perr := decodeParams(params, &p); perr != nil {
+		return nil, perr
+	}
+	result, err := r.testRule(p)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(result)
+}
+
+// callRulesExport 处理 firewall.rulesExport：只读导出 kore 管理段。
+func (r *Runtime) callRulesExport(params json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var p rulesExportParams
+	if perr := decodeOptional(params, &p); perr != nil {
+		return nil, perr
+	}
+	result, err := r.exportRules(p.Format)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(result)
+}
+
+// callRulesImport 处理 firewall.rulesImport：校验后增量导入，冲突逐条列出。
+func (r *Runtime) callRulesImport(params json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	if perr := r.requireAdmin(); perr != nil {
+		return nil, perr
+	}
+	var p rulesImportParams
+	if perr := decodeParams(params, &p); perr != nil {
+		return nil, perr
+	}
+	result, err := r.importRules(p)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return encode(result)
+}
+
+// callRulesSync 处理 firewall.rulesSync：只读差异比对，只报不改。
+func (r *Runtime) callRulesSync(params json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var p rulesSyncParams
+	if perr := decodeOptional(params, &p); perr != nil {
+		return nil, perr
+	}
+	result, err := r.syncRules(p.Backend)
 	if err != nil {
 		return nil, classify(err)
 	}

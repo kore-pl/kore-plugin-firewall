@@ -23,6 +23,13 @@ kore 的防火墙/端口管理插件：**真实探测后端、读取规则、管
 | `firewall.ipRemove` | `{id,dry_run?}` | 同上 | nft root-action |
 | `firewall.recordFail` | `{ip}` | `{ip,failures,banned,ban_until?,threshold}` | nft root-action（达阈值时） |
 | `firewall.bruteSet` | `{enabled?,threshold?,ban_min?}` | `{enabled,threshold,ban_min}` | 配置（落盘） |
+| `firewall.forwardList` | `{}` | `{rules[],count,data_plane,local_addrs[]}` | 只读 |
+| `firewall.forwardAdd` | `{local_port,proto?,target_addr,target_port,comment?,dry_run?,confirm?}` | `{applied,dry_run,command,rule,note?,data_plane}` | nft nat（root 直跑） |
+| `firewall.forwardDelete` | `{id,dry_run?,confirm?}` | 同上 | nft nat（root 直跑） |
+| `firewall.ruleTest` | `{source_ip,target_port,proto?,backend?}` | `{decision,stage,matched_rule,chain[],notes[],simulated}` | 只读推演 |
+| `firewall.rulesExport` | `{format?}` | `{format,json,text,stats,notes[]}` | 只读 |
+| `firewall.rulesImport` | `{bundle,dry_run?,confirm?}` | `{dry_run,applied,imported,skipped,conflicts[],notes[]}` | 增量导入 |
+| `firewall.rulesSync` | `{backend?}` | `{backend,read_only,consistent,diffs[],counts,notes[]}` | 只读 |
 
 方法名同时接受 `firewall.<verb>` 与裸 `<verb>`。未知方法返回 `E_NOTFOUND`。
 

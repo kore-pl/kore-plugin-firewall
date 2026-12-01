@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -50,6 +51,10 @@ type Options struct {
 	RootAction RootActionFunc
 	// StateDir 是插件状态目录，IP 名单持久化到 <StateDir>/iplist.json（0600）。
 	StateDir string
+	// LocalAddrs 覆盖本机地址探测（测试注入固定集合，避免依赖宿主网卡）。
+	LocalAddrs func() []net.IP
+	// Version 是插件版本（导出包头部写入，便于比对来源）。
+	Version string
 }
 
 // Runtime 是防火墙方法的执行面：探测后端、解析规则、执行 ufw 写操作。
@@ -61,6 +66,14 @@ type Runtime struct {
 	settings   settingsState
 	// iplist 是 IP 白名单/黑名单/防爆破的插件状态（KORE_STATE_DIR 下原子持久化）。
 	iplist *iplistStore
+	// forward 是端口转发的规则状态（<StateDir>/forward.json，0600 原子写）。
+	forward *forwardStore
+	// localAddrs 覆盖本机地址探测；nil 时读真实网卡。
+	localAddrs func() []net.IP
+	// stateDir 是状态目录（审计流水与规则状态都写这里）。
+	stateDir string
+	// version 是插件版本（导出包写入）。
+	version string
 }
 
 // New 构造执行面并校验 SSH 保护端口；非法端口在启动期失败，不静默降级。
@@ -82,6 +95,10 @@ func New(opts Options) (*Runtime, error) {
 		resolve:    resolve,
 		rootAction: opts.RootAction,
 		iplist:     newIPListStore(opts.StateDir),
+		forward:    newForwardStore(opts.StateDir),
+		localAddrs: opts.LocalAddrs,
+		stateDir:   opts.StateDir,
+		version:    opts.Version,
 		policy: Policy{
 			Capabilities: append([]string(nil), opts.Capabilities...),
 			SSHPorts:     sshPorts,
