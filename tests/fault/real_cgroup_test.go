@@ -28,7 +28,7 @@ import (
 //	由 systemd-run 透传进生产 execRunner 的 stderr，commandError 归 E_UPSTREAM。
 //
 // 断言链（每环都是真实内核/真实 systemd 证据，不是进程内构造）：
-//  1. 替身 PID 真实存活，/proc/<pid>/cgroup 落在 run-p*.scope 内（父进程直读内核）；
+//  1. 替身 PID 真实存活，/proc/<pid>/cgroup 落在本测试命名的 scope 内（父进程直读内核）；
 //  2. 该 scope 的 memory.max == 33554432（父进程直读内核，MemoryMax=32M 已生效）；
 //  3. 方法收敛 <9s（不是生产 10s 超时路径），错误码 E_UPSTREAM，message 含真实 unit 名；
 //  4. 替身已被回收（kill(pid,0)=ESRCH）；
@@ -55,7 +55,11 @@ func TestRealCgroupOOMStandIn(t *testing.T) {
 	wrapperPath := filepath.Join(dir, "iptables")
 	pidPath := filepath.Join(dir, "standin.pid")
 	writeRealCgroupScript(t, payloadPath, realCgroupPayloadBody)
-	writeRealCgroupScript(t, wrapperPath, fmt.Sprintf(realCgroupWrapperBody, systemdRun, payloadPath))
+	// 统一命名：工作负载 scope 由替身脚本创建，名字在这里预先定好并登记收尾。
+	// 命名不影响任何证据链断言——unit 名仍从 /proc/<pid>/cgroup 直读，不从脚本回传。
+	workUnit := newFaultScopeUnit("standin")
+	registerFaultScopeCleanup(t, workUnit)
+	writeRealCgroupScript(t, wrapperPath, fmt.Sprintf(realCgroupWrapperBody, systemdRun, workUnit, payloadPath))
 	// 环境经生产 execRunner → 替身 → systemd-run → 工作负载原样传递（commandEnv 只改 locale）。
 	t.Setenv(realCgroupPayloadEnv, payloadPath)
 	t.Setenv(realCgroupStandInPidEnv, pidPath)
@@ -134,7 +138,7 @@ sleep 15
 // 生产 execRunner 的 argv[0]；真实工作负载在 MemoryMax=32M 的 scope 里执行。
 const realCgroupWrapperBody = `#!/bin/sh
 # nft/iptables 替身：真实工作负载由 systemd scope 承载（MemoryMax=32M，OOMPolicy=continue）。
-exec %s --user --scope -p MemoryMax=32M -p MemorySwapMax=0 -p OOMPolicy=continue %q
+exec %s --user --scope --unit=%s -p MemoryMax=32M -p MemorySwapMax=0 -p OOMPolicy=continue %q
 `
 
 // writeRealCgroupScript 写入可执行脚本（t.TempDir 由测试框架清理，不留临时文件）。
@@ -170,7 +174,10 @@ func ensureRealUserManager(t *testing.T, systemdRun string) {
 		}
 		t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	}
-	probeOut, probeErr := exec.Command(systemdRun, "--user", "--scope", "true").CombinedOutput()
+	// 探测也走统一命名：不带 --unit 会生成不可预测的 run-p*.scope，失败记账无从枚举。
+	probeUnit := newFaultScopeUnit("probe")
+	registerFaultScopeCleanup(t, probeUnit)
+	probeOut, probeErr := exec.Command(systemdRun, "--user", "--scope", "--unit="+probeUnit, "true").CombinedOutput()
 	if probeErr != nil {
 		skipRealFault(t, fmt.Sprintf(
 			"不可用环境：systemd-run --user --scope true 探测失败（退出 %v；原文：%s）；复现命令 `systemd-run --user --scope true`",
