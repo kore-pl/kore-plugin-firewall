@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 (2026-12-01)
+
+### 新增（IPv6 黑白名单）
+
+- **feat(iplist)**：IP 白/黑名单支持 IPv6，IPv4 与 IPv6 同权（单地址与 CIDR）。数据面按地址族各两个集合——IPv4 `allow4`/`deny4`、IPv6 `allow6`/`deny6`（`deny6` 带 `timeout`，黑名单与防爆破临时封禁共用）；base chain `input` 上四条链规则「白名单 accept → 黑名单/封禁 drop」（v4 用 `ip saddr`、v6 用 `ip6 saddr`，两族互不误伤；chain `policy accept`，只丢命中规则的包）。
+- **feat(root-action)**：`root_actions` 13 → **19** 条（新增 `nft-init6`、`nft-init6-rules`、`nft-add|del-allow6`、`nft-add|del-deny6`），未超内核协议上限 20 条；集合与规则拆成两个动作——合批时只要其中一步已存在就会整批失败，拆开后老表能稳定补齐。
+- **feat(upgrade)**：`nft-list` 探活同时判定 v4 表与 v6 集合/规则是否齐全；0.3.x 建出的「只有 v4」旧表在首次写操作时自动补 `allow6`/`deny6` 与 `ip6 saddr` 两条规则，不重建、不改动已有 v4 规则。
+- **feat(validate)**：地址校验口径覆盖 IPv6——`net.ParseIP/ParseCIDR` 校验后按族归一化（`2001:DB8:0:0::1` → `2001:db8::1`，CIDR 归到网络地址）；拒绝主机名、注入字符、IPv6 zone id（`fe80::1%eth0`）与 IPv4-mapped 网段（`::ffff:10.0.0.0/104`，提示改写为 v4 网段）。
+- **feat(main-shell)**：主壳新增只读校验端点 `POST /api/v1/firewall/ip/validate`（`kore` 仓 task-188；入参 `{ip}`，返回 `family` / `normalized` / `cidr`），前端在预览命令前取权威归一化值，不再各自用正则猜；主壳只做标准库校验、不 import 插件代码、不下发 nft（G-01 薄壳）。**路由接线（`handlers.go` 补一行 `s.registerFirewallV6()`）待主壳 owner 完成**——接线前该端点 404，前端按「报文 404 则回退本地校验」处理（`kore/web/firewall.js`）。
+- **test**：IPv6 写入/回读/删除、v4-v6 混存、白名单优先且按族匹配、v6 初始化幂等、v6 防爆破落 `deny6`、非法 v6（zone id / IPv4-mapped / 前缀越界）拒收、v4-only 老表补位、`root_actions` 19 条 schema 与「≤20 条」协议上限守护；`go test ./...` 全绿。
+- **边界（未验证项，不写成功）**：真 nft 下发需要 root；本仓 CI/开发机为非 root，只验证 dry-run 与 `E_NEED_ROOT` 降级，**真机 nft 写入待 root 环境复验**（复验口径见 `kore/.agents/verify/fw-040-dist.md`）。
+- 版本 bump 原因：新增功能（IPv6 黑白名单），按 semver 升 minor `0.3.2 → 0.4.0`；`dist` 包体与 `size_bytes` 随之变化，同一 `id@version` 只允许一个 sha（RELEASE §1）。
+
 ## 0.3.2 (2026-11-26)
 
 ### 修复（文案 / 易用性）
