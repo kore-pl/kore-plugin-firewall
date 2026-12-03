@@ -23,6 +23,7 @@
     "firewall.ipAllow": "system:admin",
     "firewall.ipDeny": "system:admin",
     "firewall.ipRemove": "system:admin",
+    "firewall.ipValidate": "system:read",
     "firewall.config.get": "system:read",
     "firewall.config.set": "system:admin",
     "firewall.forwardList": "system:read",

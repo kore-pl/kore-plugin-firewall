@@ -42,6 +42,7 @@ func TestMethodCapabilitiesCoverBusinessVerbs(t *testing.T) {
 		"firewall.rulesExport":   "system:read",
 		"firewall.rulesImport":   "system:admin",
 		"firewall.rulesSync":     "system:read",
+		"firewall.ipValidate":    "system:read",
 	}
 	if len(info.MethodCapabilities) != len(want) {
 		t.Fatalf("method_capabilities 条数=%d，期望 %d：%v", len(info.MethodCapabilities), len(want), info.MethodCapabilities)

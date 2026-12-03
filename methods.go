@@ -48,6 +48,15 @@ func dispatch(request *pluginapi.Request, cfg *config, fw *fwop.Runtime, logger 
 		}
 		response.Result = result
 		return response, false
+	case cfg.id + ".ipValidate":
+		result, perr := ipValidateParams(request.Params)
+		if perr != nil {
+			response.Error = perr
+			response.Result = nil
+			return response, false
+		}
+		response.Result = result
+		return response, false
 	case cfg.id + ".config.set", "config.set":
 		result, perr := configSet(request.Params, cfg, fw)
 		if perr != nil {
