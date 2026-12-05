@@ -7,8 +7,7 @@
 //   - 超时：真实慢子进程（exec sleep 30）被生产 commandTimeout=10s 的 context SIGKILL；
 //   - EPERM：非特权真实 iptables 被内核拒绝 + 只读（无执行位）替身 EACCES；
 //   - ENOSPC：64 KiB tmpfs 打满后，生产 iplist 持久化写触发内核 ENOSPC；
-//   - cgroup：MemoryMax=32M 的真实 systemd scope 里 64 MiB 工作负载被内核 OOM killer
-//     SIGKILL（systemd-run --user --scope，退出 137），scope 无残留。
+//   - cgroup：委派子树 memory.high 软限（节流不杀进程），memory.max/swap.max 钉在 max。
 //
 // 默认 `go test ./tests/fault/...` 只打印 [SKIP] 原因并跳过（exit 0）；
 // 真实注入由 `KORE_REAL_FAULT=1 go test -count=1 ./tests/fault/...` 单独验收。
