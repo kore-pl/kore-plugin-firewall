@@ -19,11 +19,12 @@ import (
 // 替用户猜端口/猜规则，是 UX 事故；因此不拿它们做零参数断言。
 //
 // 全程 in-process + fake 级替身：newSwitchRuntime 注入 fakeRunner + stubResolver，
-// 并注入记录型 rootAction 假通道 —— 非 root（测试进程 uid≠0）下 enable/disable
-// 经该假通道执行，只记录 action id、不碰真实 ufw / 系统状态 / 网络 / root（G-29）。
-// 执行面命中由「假通道记录到 ufw-enable / ufw-disable」+ 结果 Applied=true 证明；
+// 并注入记录型 rootAction 假通道。enable/disable 的执行路径由 switch.go:44 的
+// isRoot() 决定：root 直接执行固定 argv（fakeRunner 记录），非 root 经假通道
+// 记录 action id。两条路径都不碰真实 ufw / 系统状态 / 网络（G-29）。
+// 执行面命中由「对应替身记录到 enable / disable 各一次」+ 结果 Applied=true 证明；
 // 断言结果不是 E_INVALID（允许 success / E_NEED_ROOT / E_UNAVAILABLE /
-// E_CONFIRM_REQUIRED，本用例真实契约是 success）。
+// E_CONFIRM_REQUIRED，本用例真实契约是 success），错误时必须有可操作说明。
 func TestSwitchZeroParamWriteIsNotInvalid(t *testing.T) {
 	var actions []string
 	var argCalls int
@@ -47,6 +48,17 @@ func TestSwitchZeroParamWriteIsNotInvalid(t *testing.T) {
 				if perr.Code != CodeNeedRoot && perr.Code != "E_UNAVAILABLE" && perr.Code != "E_CONFIRM_REQUIRED" {
 					t.Fatalf("%s 零参数写返回不允许的错误: code=%s message=%s", tc.method, perr.Code, perr.Message)
 				}
+				if perr.Message == "" {
+					t.Fatalf("%s 零参数写错误缺少可操作说明: %+v", tc.method, perr)
+				}
+				if perr.Code == CodeNeedRoot {
+					var detail struct {
+						Hint string `json:"hint"`
+					}
+					if err := json.Unmarshal(perr.Detail, &detail); err != nil || detail.Hint == "" {
+						t.Fatalf("%s 的 E_NEED_ROOT 必须带可操作 hint: %v / %s", tc.method, err, perr.Detail)
+					}
+				}
 				t.Logf("%s 零参数写返回允许的环境性错误 code=%s message=%s", tc.method, perr.Code, perr.Message)
 				return
 			}
@@ -60,8 +72,26 @@ func TestSwitchZeroParamWriteIsNotInvalid(t *testing.T) {
 		})
 	}
 
-	// 证明写执行面真的被走到：假 root-action 通道收到且只收到两个固定 action id，
-	// 且没有附带参数；fakeRunner 零调用（非 root 不直接跑命令、不碰宿主防火墙）。
+	// 证明写执行面真的被走到。两条合法路径都由同一个零参数入口触发：
+	//  root 进程按 ADR-0018 直接执行固定 argv（switch.go:44-50），
+	//  非 root 进程经 root-action 通道执行固定 action id（switch.go:51-55）。
+	// 测试进程身份不固定，按 isRoot() 断言对应替身，而不是假设非 root。
+	runnerCalls := rt.runner.(*fakeRunner).calls
+	if isRoot() {
+		if len(actions) != 0 || argCalls != 0 {
+			t.Fatalf("root 直执行不得走假通道: actions=%v argCalls=%d", actions, argCalls)
+		}
+		if len(runnerCalls) != 2 {
+			t.Fatalf("root 直执行次数=%d，期望 2：%v", len(runnerCalls), runnerCalls)
+		}
+		for i, verb := range []string{"enable", "disable"} {
+			argv := runnerCalls[i]
+			if len(argv) != 2 || argv[0] != "/usr/sbin/ufw" || argv[1] != verb {
+				t.Fatalf("root 直执行 argv 不符: got %v want [/usr/sbin/ufw %s]", argv, verb)
+			}
+		}
+		return
+	}
 	want := []string{"ufw-enable", "ufw-disable"}
 	if len(actions) != len(want) {
 		t.Fatalf("假通道调用次数=%d，期望 %d：%v", len(actions), len(want), actions)
@@ -74,7 +104,7 @@ func TestSwitchZeroParamWriteIsNotInvalid(t *testing.T) {
 	if argCalls != 0 {
 		t.Fatalf("enable/disable 不应附带参数，实际 %d 个", argCalls)
 	}
-	if calls := rt.runner.(*fakeRunner).calls; len(calls) != 0 {
-		t.Fatalf("非 root 不得直接执行命令（fake 记录）: %v", calls)
+	if len(runnerCalls) != 0 {
+		t.Fatalf("非 root 不得直接执行命令（fake 记录）: %v", runnerCalls)
 	}
 }
