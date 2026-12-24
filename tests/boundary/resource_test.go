@@ -41,9 +41,12 @@ printf '%s\n' '-A ufw-user-input -p tcp --dport 8080 -j ACCEPT' >> /dev/full
 		if err != nil {
 			t.Skipf("缺少 python3，无法在 RLIMIT_AS 下制造真实 ENOMEM: %v", err)
 		}
+		// RLIMIT_AS 必须高于 python3 自身启动虚拟内存（Ubuntu 24.04 python3.12 约 15 MiB）：
+		// 8 MiB 会在解释器初始化阶段直接 SIGSEGV 而非抛出 MemoryError，无法验证「真实 ENOMEM 原因」。
+		// 64 MiB 让解释器正常启动，随后 512 MiB 分配在 RLIMIT_AS 下稳定触发真实 MemoryError。
 		script := writeScript(t, `#!/bin/sh
-ulimit -v 8192 || exit 3
-exec `+python+` -c 'x = bytearray(64 * 1024 * 1024)'
+ulimit -v 65536 || exit 3
+exec `+python+` -c 'x = bytearray(512 * 1024 * 1024)'
 `)
 		runtime := newRuntime(t, nil, resolveScript(script), nil)
 		result, perr := runtime.Call("firewall.allowPort", json.RawMessage(`{"port":8081,"proto":"tcp"}`))
