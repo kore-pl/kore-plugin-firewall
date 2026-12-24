@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.5.1] - 2026-12-24
+
+- 抬 `requires_kore` 上界至 `<0.3.0`，兼容内核 0.2.0；按 RELEASE.md §1 因 `info.json` 改变 dist sha 做 patch bump。
+
 ## 0.5.0 (2026-12-01)
 
 ### 新增（产品形态补齐：端口转发 / 规则测试 / 导入导出同步）
